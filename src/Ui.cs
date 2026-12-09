@@ -273,8 +273,11 @@ namespace SDModLauncher
         {
             try
             {
-                var psi = new ProcessStartInfo(Application.ExecutablePath, string.Join(" ", Environment.GetCommandLineArgs().Skip(1).Select(a => "\"" + a + "\"")));
-                psi.Verb = "runas";
+                var psi = new ProcessStartInfo(Application.ExecutablePath, string.Join(" ", Environment.GetCommandLineArgs().Skip(1).Select(a => "\"" + a + "\"")))
+                {
+                    UseShellExecute = true,
+                    Verb = "runas"
+                };
                 Process.Start(psi);
                 Close();
             }
@@ -690,7 +693,7 @@ namespace SDModLauncher
         static void Open(string url)
         {
             if (url != null && url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                try { Process.Start(url); } catch (Exception) { }
+                try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch (Exception) { }
         }
     }
 }

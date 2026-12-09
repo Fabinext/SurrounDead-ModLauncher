@@ -368,7 +368,7 @@ namespace SDModLauncher
 
         public static void Launch()
         {
-            Process.Start("steam://rungameid/" + AppId);
+            Process.Start(new ProcessStartInfo("steam://rungameid/" + AppId) { UseShellExecute = true });
         }
     }
 
