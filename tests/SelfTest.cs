@@ -8,7 +8,7 @@ using System.Text;
 
 namespace SDModLauncher
 {
-    static class SelfTest
+    static partial class SelfTest
     {
         static int fails, passes;
 
@@ -46,8 +46,9 @@ namespace SDModLauncher
             string tmp = Path.Combine(Path.GetTempPath(), "sdml_selftest_" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Directory.CreateDirectory(tmp);
             Paths.Data = Path.Combine(tmp, "data");
+            SaveBackup.SaveDir = Path.Combine(tmp, "SaveGames");     // never the real saves
             Net.AllowLocal = true;
-            try { Run(tmp); }
+            try { Run(tmp); RunNexus(tmp); RunSafety(tmp); }
             catch (Exception ex) { fails++; Console.WriteLine("CRASH: " + ex); }
             try { Directory.Delete(tmp, true); } catch (Exception) { }
             Console.WriteLine(fails == 0 ? "ALL " + passes + " CHECKS PASSED" : fails + " FAILED, " + passes + " passed");
@@ -68,16 +69,16 @@ namespace SDModLauncher
             Check(Ver.Compare("1.1.1", "1.1.1") == 0, "equal");
             Check(Ver.Compare("v1.2", "1.10") < 0, "1.2 < 1.10");
 
-            // --- the friend's version.json (copied fixture)
-            string fx = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "surrounsync_version.json");
+            // --- example version.json
+            string fx = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "example_version.json");
             if (File.Exists(fx))
             {
                 Manifest s = Manifest.FromJson(File.ReadAllText(fx));
-                Check(s.Version == "1.1.1" && s.Build == "26471822" && s.Branch == "" && s.RequiresExactBuild, "SurrounSync manifest fields");
-                Check(s.KeepIfPresent.Count == 7 && s.OffByDefault.Count == 3 && s.Unsupported == null, "SurrounSync install lists");
-                Check(s.Problem(new GameInfo { Root = tmp, Build = "26471822", Branch = "" }) == null, "SurrounSync fits build");
-                Check(s.Problem(new GameInfo { Root = tmp, Build = "26165965", Branch = "experimental" }) == "needs: default branch", "SurrounSync on experimental");
-                Check(s.Problem(new GameInfo { Root = tmp, Build = "26000000", Branch = "" }) == "needs build 26471822", "SurrounSync old build");
+                Check(s.Version == "1.1.1" && s.Build == "26471822" && s.Branch == "" && s.RequiresExactBuild, "example manifest fields");
+                Check(s.KeepIfPresent.Count == 7 && s.OffByDefault.Count == 3 && s.Unsupported == null, "example install lists");
+                Check(s.Problem(new GameInfo { Root = tmp, Build = "26471822", Branch = "" }) == null, "example fits build");
+                Check(s.Problem(new GameInfo { Root = tmp, Build = "26165965", Branch = "experimental" }) == "needs: default branch", "example on experimental");
+                Check(s.Problem(new GameInfo { Root = tmp, Build = "26000000", Branch = "" }) == "needs build 26471822", "example old build");
             }
             else Check(false, "fixture missing: " + fx);
             Check(Manifest.FromJson("{\"install\":{\"run_script\":\"x\"}}").Unsupported == "run_script", "unknown install key");

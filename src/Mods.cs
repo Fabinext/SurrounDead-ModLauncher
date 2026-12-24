@@ -11,16 +11,19 @@ namespace SDModLauncher
     class ModEntry
     {
         public string Id, Name, Author, Manifest, Homepage, Icon, Banner, Description;
+        public NexusRef Nexus;   // set for mods hosted on Nexus Mods (no version.json needed)
     }
 
     class Catalog
     {
-        public const int LauncherVersion = 3;
+        public const int LauncherVersion = 4;
+        public const string VersionText = "1.3.0";
         public const string DefaultUrl = "https://raw.githubusercontent.com/Fabinext/SurrounDead-ModLauncher/main/catalog.json";
 
         public int MinLauncher;
         public int LatestLauncher;
-        public string LauncherUrl, Notice, Discord;
+        public string LauncherUrl, Notice, Discord, NexusSlug;
+        public bool NexusVerifyMd5 = true, CheckPaks = true;
         public List<ModEntry> Mods = new List<ModEntry>();
 
         public bool LauncherTooOld { get { return MinLauncher > LauncherVersion; } }
@@ -37,7 +40,11 @@ namespace SDModLauncher
                 LauncherUrl = J.Str(d, "launcher.url"),
                 Notice = J.Str(d, "notice"),
                 Discord = J.Str(d, "discord"),
+                NexusSlug = J.Str(d, "nexus.slug"),
+                CheckPaks = J.Get(d, "check_paks") == null || J.Bool(d, "check_paks"),
+                NexusVerifyMd5 = J.Get(d, "nexus.verify_md5") == null || J.Bool(d, "nexus.verify_md5"),
             };
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (object o in J.Arr(d, "mods"))
             {
                 var m = o as Dictionary<string, object>;
@@ -51,9 +58,12 @@ namespace SDModLauncher
                     Homepage = J.Str(m, "homepage"),
                     Icon = J.Str(m, "icon"),
                     Banner = J.Str(m, "banner"),
-                    Description = J.Str(m, "description"),
+                    Description = TextClean.Plain(J.Str(m, "description")),
                 };
-                if (string.IsNullOrEmpty(J.Str(m, "id")) || string.IsNullOrEmpty(e.Manifest)) continue;
+                int nexusMod = (int)J.Long(m, "nexus.mod_id");
+                if (nexusMod > 0 && string.IsNullOrEmpty(e.Manifest) && !c.Mods.Any(x => x.Nexus != null && x.Nexus.ModId == nexusMod))
+                    e.Nexus = new NexusRef { ModId = nexusMod, Target = J.Str(m, "nexus.target"), Combine = J.Bool(m, "nexus.combine") };
+                if (string.IsNullOrEmpty(J.Str(m, "id")) || (string.IsNullOrEmpty(e.Manifest) && e.Nexus == null) || !ids.Add(e.Id)) continue;
                 if (string.IsNullOrEmpty(e.Name)) e.Name = e.Id;
                 c.Mods.Add(e);
             }
@@ -89,7 +99,10 @@ namespace SDModLauncher
         static readonly string[] KnownInstallKeys =
             { "unzip_to", "enabled_by", "keep_if_present", "ue4ss_dll_sha256", "off_by_default", "ini_set" };
 
-        public string Name, Version, Released, AppId, Build, Branch, Notes, Icon, Banner;
+        public string Name, Version, Released, AppId, Build, Branch, Notes, Icon, Banner, Description;
+        public bool IsNexus;
+        public int NexusFileId;
+        public string NexusProblem;  // why the Nexus file cannot be installed
         public bool RequiresExactBuild;
         public string Url, File, Sha256;
         public long Size;
@@ -123,6 +136,7 @@ namespace SDModLauncher
                 Notes = J.Str(d, "notes"),
                 Icon = J.Str(d, "icon"),
                 Banner = J.Str(d, "banner"),
+                Description = TextClean.Plain(J.Str(d, "description")),
             };
             foreach (object o in J.Arr(d, "install.ini_set"))
             {
@@ -132,12 +146,7 @@ namespace SDModLauncher
             }
             // changelog: one string (lines) or a list of strings; leading "-" or "*" bullets are dropped
             object cl = J.Get(d, "changelog");
-            var lines = cl is string ? new List<string>(((string)cl).Replace("\r", "").Split('\n')) : J.StrList(d, "changelog");
-            foreach (string l in lines)
-            {
-                string t = l.Trim().TrimStart('-', '*', '\u2022').Trim();
-                if (t.Length > 0 && m.Changelog.Count < 30) m.Changelog.Add(t);
-            }
+            m.SetChangelog(cl is string ? new List<string>(((string)cl).Replace("\r", "").Split('\n')) : J.StrList(d, "changelog"));
             foreach (string u in J.StrList(d, "screenshots"))
                 if (m.Screenshots.Count < 6 && !string.IsNullOrWhiteSpace(u)) m.Screenshots.Add(u.Trim());
             var install = J.Obj(d, "install");
@@ -147,6 +156,15 @@ namespace SDModLauncher
             int schema = (int)J.Long(d, "schema");
             if (schema > 1) m.Unsupported = "schema " + schema;
             return m;
+        }
+
+        public void SetChangelog(IEnumerable<string> lines)
+        {
+            foreach (string l in lines)
+            {
+                string t = l.Trim().TrimStart('-', '*', '\u2022').Trim();
+                if (t.Length > 0 && Changelog.Count < 30) Changelog.Add(t);
+            }
         }
 
         public static Manifest Load(ModEntry e)
@@ -170,6 +188,7 @@ namespace SDModLauncher
         public string Problem(GameInfo g)
         {
             if (Unsupported != null) return "needs a newer launcher";
+            if (IsNexus) return NexusProblem ?? (g == null ? "game not found" : null);
             if (!string.IsNullOrEmpty(AppId) && AppId != Steam.AppId) return "not a SurrounDead mod";
             if (!Hash.IsSha256(Sha256) || string.IsNullOrEmpty(Url)) return "broken version.json";
             if (g == null) return "game not found";
@@ -185,6 +204,13 @@ namespace SDModLauncher
     class InstallRecord
     {
         public string Id { get; set; }
+        public string Name { get; set; }
+        public int ModId { get; set; }             // Nexus mod, 0 for other mods (one record per installed Nexus file)
+        public int FileId { get; set; }
+        public bool Main { get; set; }             // the chosen version (not an extra)
+        public bool Single { get; set; }           // the mod had only one main file
+        public string Label { get; set; }          // name of the file on Nexus
+        public List<string> Picks { get; set; }    // chosen pak files of a download with several
         public string Version { get; set; }
         public string GameRoot { get; set; }
         public string EnabledBy { get; set; }
@@ -209,6 +235,8 @@ namespace SDModLauncher
             try { return J.Read<InstallRecord>(File.ReadAllText(p)); } catch (Exception) { return null; }
         }
 
+        public static List<InstallRecord> OfNexusMod(int mod) { return All().Where(r => mod > 0 && r.ModId == mod).ToList(); }
+
         public void Save() { File.WriteAllText(PathOf(Id), J.Write(this)); }
         public void Delete() { string p = PathOf(Id); if (File.Exists(p)) File.Delete(p); }
 
@@ -230,14 +258,26 @@ namespace SDModLauncher
         public string ActiveMod { get; set; }
         public bool AutoUpdate { get; set; }
         public bool CloseOnLaunch { get; set; }
+        public int NoticeSeen { get; set; }        // version of the first-start notice the user confirmed
+        public string NexusName { get; set; }
+        public bool NexusPremium { get; set; }
+        public string NxmCommand { get; set; }     // our nxm:// registration
+        public string NxmPrevious { get; set; }    // per-user registration it replaced
+        public string NxmForward { get; set; }     // program that gets all other nxm:// links
+        public Dictionary<string, string> LocalOff { get; set; }   // local mods switched off here -> how they were on
+        public string LocalOk { get; set; }        // local mods the player wants to keep on
 
-        public Settings() { AutoUpdate = true; CloseOnLaunch = true; }
+        public Settings() { AutoUpdate = true; CloseOnLaunch = true; LocalOff = new Dictionary<string, string>(); }
 
         static string FilePath { get { return Path.Combine(Paths.Data, "settings.json"); } }
 
         public static Settings Load()
         {
-            try { if (File.Exists(FilePath)) return J.Read<Settings>(File.ReadAllText(FilePath)) ?? new Settings(); }
+            try
+            {
+                Settings s = File.Exists(FilePath) ? J.Read<Settings>(File.ReadAllText(FilePath)) : null;
+                if (s != null) { if (s.LocalOff == null) s.LocalOff = new Dictionary<string, string>(); return s; }
+            }
             catch (Exception) { }
             return new Settings();
         }
@@ -360,45 +400,128 @@ namespace SDModLauncher
             return s != null && s.IndexOfAny(new[] { '\r', '\n', '[', ']' }) < 0;
         }
 
+        static bool Has(IEnumerable<string> list, string rel) { return list.Contains(rel, StringComparer.OrdinalIgnoreCase); }
+
+        // Nexus mods may share files (like ModUI.pak), those stay until the last one is removed
+        static bool UsedByOther(string id, string rel)
+        {
+            return InstallRecord.All().Any(r => r.Id != id && r.ModId > 0 && Has(r.Files, rel));
+        }
+
+        static bool SameContent(ZipArchiveEntry entry, string file)
+        {
+            if (!File.Exists(file) || new FileInfo(file).Length != entry.Length) return false;
+            using (Stream a = entry.Open())
+                return Hash.Sha256(a) == Hash.Sha256File(file);
+        }
+
+        // Archive entries with their path below the game folder
+        static List<KeyValuePair<ZipArchiveEntry, string>> Plan(ZipArchive zip, ModEntry e, string root, InstallRecord old, NexusOptions o)
+        {
+            List<ZipArchiveEntry> files = CheckZip(zip, root);
+            if (e.Nexus == null) return files.Select(f => new KeyValuePair<ZipArchiveEntry, string>(f, Norm(f.FullName))).ToList();
+
+            Dictionary<string, string> map = ModLayout.Map(files.Select(f => f.FullName), e.Nexus.Target, e.Name, o.Picks);
+            if (map.Count == 0) throw new InstallError("No supported mod files in this download");
+            foreach (ZipArchiveEntry f in files.Where(x => map.ContainsKey(x.FullName) && Archive.Ext(x.FullName) == ".pak"))
+                using (Stream s = f.Open())
+                    if (PakCheck.Wrong(s, root)) throw new InstallError("Not installed: made for another game version, it would crash the game");
+            List<KeyValuePair<ZipArchiveEntry, string>> plan = files.Where(f => map.ContainsKey(f.FullName))
+                .Select(f => new KeyValuePair<ZipArchiveEntry, string>(f, map[f.FullName])).ToList();
+            List<string> rels = map.Values.ToList();
+            List<InstallRecord> others = InstallRecord.All().Where(r => r.Id != e.Id).ToList();
+
+            foreach (KeyValuePair<ZipArchiveEntry, string> item in plan)
+                foreach (InstallRecord r in others.Where(x => Has(x.Files, item.Value) || Has(x.Shared, item.Value)))
+                {
+                    // LogicMods with the same name are the same helper: the one installed last wins
+                    bool helper = item.Value.StartsWith(ModLayout.Logic, StringComparison.OrdinalIgnoreCase);
+                    if (r.ModId == 0 || !(helper || SameContent(item.Key, Target(root, item.Value))))
+                        throw new InstallError("Conflicts with " + (r.Name ?? r.Id) + (r.Label != null && r.ModId == e.Nexus.ModId ? " (" + r.Label + ")" : ""));
+                }
+
+            if (ModLayout.NeedsUe4ss(rels) && !File.Exists(Target(root, Ue4ssDll)))
+                throw new InstallError("Needs UE4SS - install a co-op mod first");
+            foreach (string folder in ModLayout.ModFolders(rels))
+            {
+                string rel = ModLayout.Ue4ss + folder + "/", dir = Target(root, rel);
+                bool ours = (old == null ? others : others.Concat(new[] { old })).Any(r => r.ModId > 0 && r.Files.Any(f => f.StartsWith(rel, StringComparison.OrdinalIgnoreCase)));
+                if (!ours && (File.Exists(Path.Combine(dir, @"Scripts\main.lua")) || File.Exists(Path.Combine(dir, @"dlls\main.dll"))))
+                    throw new InstallError(folder + " is already installed without the launcher");
+            }
+
+            // The same pak installed by hand (in ~mods, mods, ...) would be loaded twice
+            string paks = Target(root, "SurrounDead/Content/Paks");
+            if (Directory.Exists(paks) && rels.Any(ModLayout.IsPak))
+            {
+                string rootFull = Path.GetFullPath(root).TrimEnd('\\') + "\\";
+                foreach (string f in Directory.GetFiles(paks, "*", SearchOption.AllDirectories))
+                {
+                    string name = Path.GetFileName(f), rel = Norm(f.Substring(rootFull.Length));
+                    if (!rels.Any(r => ModLayout.IsPak(r) && Path.GetFileName(r).Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
+                    if ((old != null && Has(old.Files, rel)) || others.Any(r => Has(r.Files, rel) || Has(r.Shared, rel))) continue;
+                    throw new InstallError(name + " is already in " + Path.GetFileName(Path.GetDirectoryName(f)) + " - delete it there first");
+                }
+            }
+            return plan;
+        }
+
         public static void Install(ModEntry e, Manifest m, GameInfo g, bool makeActive, Action<long, long> progress)
         {
+            Install(e, m, g, makeActive, progress, null);
+        }
+
+        // Nexus mods are add-ons: they stay on next to the active co-op mod until they are removed
+        public static void Install(ModEntry e, Manifest m, GameInfo g, bool makeActive, Action<long, long> progress, NexusOptions o)
+        {
+            if (o == null) o = new NexusOptions();
             if (Steam.IsRunning()) throw new InstallError("Close the game first");
             string problem = m.Problem(g);
             if (problem != null) throw new InstallError(problem);
             string root = g.Root;
-            string zipPath = GetZip(e, m, progress);
+            string zipPath = e.Nexus != null ? NexusApi.GetZip(e.Nexus.ModId, m, o.Link, progress) : GetZip(e, m, progress);
 
             InstallRecord old = InstallRecord.Load(e.Id);
-            var rec = new InstallRecord { Id = e.Id, Version = m.Version, GameRoot = root, EnabledBy = m.EnabledBy, ZipPath = zipPath };
+            var rec = new InstallRecord { Id = e.Id, Name = e.Name, ModId = e.Nexus == null ? 0 : e.Nexus.ModId, FileId = m.NexusFileId,
+                Main = o.Main, Single = o.Single, Label = o.Label, Picks = o.Picks, Version = m.Version, GameRoot = root, EnabledBy = m.EnabledBy, ZipPath = zipPath };
             if (old != null) { rec.Backups.AddRange(old.Backups); if (old.Dirs != null) rec.Dirs.AddRange(old.Dirs); }
             bool replaceShared = Ue4ssMismatch(root, m);
-            bool otherMods = InstallRecord.All().Any(r => r.Id != e.Id);
 
             using (ZipArchive zip = ZipFile.OpenRead(zipPath))
             {
-                List<ZipArchiveEntry> files = CheckZip(zip, root);
-                foreach (ZipArchiveEntry entry in files)
+                List<KeyValuePair<ZipArchiveEntry, string>> plan = Plan(zip, e, root, old, o);
+                SaveBackup.Auto(SaveBackup.Describe(root));     // before anything changes
+                foreach (KeyValuePair<ZipArchiveEntry, string> item in plan)
                 {
-                    string rel = Norm(entry.FullName);
+                    string rel = item.Value;
                     string target = Target(root, rel);
+                    if (target == null) throw new InstallError("Unsafe path in mod archive: " + rel);
                     bool shared = Matches(rel, m.KeepIfPresent);
                     if (shared)
                     {
                         if (File.Exists(target) && !replaceShared) continue;
                         if (!rec.Shared.Contains(rel)) rec.Shared.Add(rel);
                     }
-                    bool ownedBefore = old != null && (old.Files.Contains(rel) || old.Shared.Contains(rel));
+                    bool ownedBefore = (old != null && (old.Files.Contains(rel) || old.Shared.Contains(rel))) || (e.Nexus != null && UsedByOther(e.Id, rel));
                     if (!ownedBefore) BackupFile(e.Id, root, rel, target, rec);
                     TrackDirs(root, target, rec);
-                    WriteEntry(entry, target);
+                    WriteEntry(item.Key, target);
                     if (!shared) rec.Files.Add(rel);
                 }
+                if (e.Nexus != null)
+                    foreach (string folder in ModLayout.ModFolders(rec.Files))
+                    {
+                        string rel = ModLayout.Ue4ss + folder + "/enabled.txt";
+                        if (Has(rec.Files, rel)) continue;
+                        File.WriteAllText(Target(root, rel), "");
+                        rec.Files.Add(rel);
+                    }
             }
 
             // files of the previous version that the new one no longer ships
             if (old != null)
                 foreach (string f in old.Files)
-                    if (!rec.Files.Contains(f)) RemoveFile(root, f, rec);
+                    if (!Has(rec.Files, f) && !UsedByOther(e.Id, f)) RemoveFile(root, f, rec);
 
             if (old == null)
                 foreach (string p in m.OffByDefault) SwitchOff(root, p);
@@ -413,6 +536,7 @@ namespace SDModLauncher
             }
 
             rec.Save();
+            if (e.Nexus != null) return;
             if (makeActive) SetActive(e.Id, root);
             else SetEnabled(root, rec.EnabledBy, false);
         }
@@ -526,9 +650,13 @@ namespace SDModLauncher
             if (Steam.IsRunning()) throw new InstallError("Close the game first");
             InstallRecord rec = InstallRecord.Load(id);
             if (rec == null) return;
-            bool others = InstallRecord.All().Any(r => r.Id != id);
+            SaveBackup.Auto(SaveBackup.Describe(root));
+            // UE4SS stays while another installed mod still uses it, also one that was installed without the launcher
+            bool others = LocalMods.Find(root).Count > 0 || InstallRecord.All().Any(r => r.Id != id &&
+                (r.Shared.Count > 0 || !string.IsNullOrEmpty(r.EnabledBy) || ModLayout.NeedsUe4ss(r.Files)));
             SetEnabled(root, rec.EnabledBy, false);
-            foreach (string f in rec.Files.ToList()) RemoveFile(root, f, rec);
+            foreach (string f in rec.Files.ToList())
+                if (!UsedByOther(id, f)) RemoveFile(root, f, rec);
             if (!others)
                 foreach (string f in rec.Shared.ToList()) RemoveFile(root, f, rec);
             foreach (IniSet s in rec.Ini)

@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "name": "Example Mod",
+  "version": "1.1.1",
+  "game": { "build": "26471822", "branch": "", "requires_exact_build": true },
+  "download": {
+    "url": "https://example.com/ExampleMod-1.1.1.zip",
+    "file": "ExampleMod-1.1.1.zip",
+    "size": 1000,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "install": {
+    "enabled_by": "SurrounDead/Binaries/Win64/ue4ss/Mods/ExampleMod/enabled.txt",
+    "keep_if_present": ["shared/1.dll", "shared/2.dll", "shared/3.ini", "shared/4.txt", "shared/a/", "shared/b/", "shared/c/"],
+    "off_by_default": ["extras/a/", "extras/b/", "extras/c.pak.off"]
+  }
+}

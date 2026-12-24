@@ -23,6 +23,20 @@ namespace SDModLauncher
             return s.DeserializeObject(text) as Dictionary<string, object>;
         }
 
+        // Objects of a top-level JSON array (empty list for null or anything else)
+        public static List<Dictionary<string, object>> List(string text)
+        {
+            var list = new List<Dictionary<string, object>>();
+            if (string.IsNullOrEmpty(text)) return list;
+            var s = new JavaScriptSerializer();
+            s.MaxJsonLength = 8 * 1024 * 1024;
+            var a = s.DeserializeObject(text) as object[];
+            if (a != null)
+                foreach (object o in a)
+                    if (o is Dictionary<string, object>) list.Add((Dictionary<string, object>)o);
+            return list;
+        }
+
         public static object Get(Dictionary<string, object> d, string path)
         {
             object cur = d;
@@ -76,7 +90,9 @@ namespace SDModLauncher
 
         public static string Write(object o)
         {
-            return new JavaScriptSerializer().Serialize(o);
+            var s = new JavaScriptSerializer();
+            s.MaxJsonLength = 16 * 1024 * 1024;
+            return s.Serialize(o);
         }
 
         public static T Read<T>(string text)
@@ -137,6 +153,18 @@ namespace SDModLauncher
                 return Hex(sha.ComputeHash(fs));
         }
 
+        public static string Sha256(Stream s)
+        {
+            using (var sha = SHA256.Create()) return Hex(sha.ComputeHash(s));
+        }
+
+        public static string Md5File(string path)
+        {
+            using (var md5 = MD5.Create())
+            using (var fs = File.OpenRead(path))
+                return Hex(md5.ComputeHash(fs));
+        }
+
         public static string Sha1Text(string s)
         {
             using (var sha = SHA1.Create())
@@ -191,6 +219,8 @@ namespace SDModLauncher
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         }
 
+        public static void Init() { }   // runs the static constructor (TLS setup)
+
         static bool IsLocal(string url)
         {
             return url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ||
@@ -202,7 +232,14 @@ namespace SDModLauncher
             return url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? new Uri(url).LocalPath : url;
         }
 
-        static HttpWebRequest Request(string url)
+        // A redirect must not leave https
+        static void CheckHttps(HttpWebResponse resp)
+        {
+            if (resp.ResponseUri == null || resp.ResponseUri.Scheme != Uri.UriSchemeHttps)
+                throw new InvalidOperationException("Only https links are allowed");
+        }
+
+        public static HttpWebRequest Request(string url)
         {
             if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Only https links are allowed");
@@ -225,8 +262,11 @@ namespace SDModLauncher
             var r = Request(url);
             r.Headers["Cache-Control"] = "no-cache";
             using (var resp = (HttpWebResponse)r.GetResponse())
-            using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                return sr.ReadToEnd();
+            {
+                CheckHttps(resp);
+                using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    return sr.ReadToEnd();
+            }
         }
 
         // Downloads to dest (via dest.part). progress(done, total) may be null.
@@ -243,6 +283,7 @@ namespace SDModLauncher
                 var r = Request(url);
                 using (var resp = (HttpWebResponse)r.GetResponse())
                 {
+                    CheckHttps(resp);
                     long total = resp.ContentLength;
                     if (total > maxBytes) throw new InvalidOperationException("Download is too large");
                     using (var src = resp.GetResponseStream())
