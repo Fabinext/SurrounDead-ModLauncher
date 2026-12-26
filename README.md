@@ -21,7 +21,7 @@ Data, cache and backups: `%LOCALAPPDATA%\SDModLauncher\`. Your Nexus key is stor
 
 ## Download and removal
 
-Download the exe from the [releases page](https://github.com/Fabinext/SurrounDead-ModLauncher/releases/latest). There is no setup, just start it. The current release is 1.2.0. This page already describes 1.3.0, which is not released yet.
+Download the exe from the [releases page](https://github.com/Fabinext/SurrounDead-ModLauncher/releases/latest). There is no setup, just start it. The current release is 1.3.0. The Nexus login is not available yet, it will be switched on later without a new launcher.
 
 To remove it:
 
@@ -32,12 +32,16 @@ To remove it:
 
 ## Code signing policy
 
-Releases up to now are **not signed**. We are applying for free code signing by the SignPath Foundation. Once it is approved, this applies to every signed release:
+Releases up to now are **not signed**. Windows can show "unknown publisher", and some virus scanners flag the exe by mistake. The source is public, so you can check it and build it yourself.
 
-> Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
+From 1.3.0 on the exe is built by [GitHub Actions](.github/workflows/build.yml) from this repository. GitHub adds a proof of origin that you can check with the GitHub CLI:
+
+```
+gh attestation verify SurrounDeadModLauncher.exe -R Fabinext/SurrounDead-ModLauncher
+```
 
 - Committer, reviewer and approver: [Fabinext](https://github.com/Fabinext)
-- Only the launcher exe is signed, never the mods. It is built by [GitHub Actions](.github/workflows/build.yml) from this repository, and every signing request is approved by hand.
+- If releases are signed later, only the launcher exe is signed, never the mods, and every signing is approved by hand.
 - Changes from other people are reviewed before they are merged.
 - Privacy: the launcher has no telemetry. [docs/PRIVACY.md](docs/PRIVACY.md) lists every connection it makes.
 
