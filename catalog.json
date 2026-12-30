@@ -11,6 +11,13 @@
       "author": "SYMPLYSCK",
       "manifest": "https://github.com/SYMPLYSCK/SurrounSync/releases/latest/download/version.json",
       "homepage": "https://github.com/SYMPLYSCK/SurrounSync"
+    },
+    {
+      "id": "surrounsyncglider",
+      "name": "SurrounSync Hang Glider",
+      "author": "SYMPLYSCK",
+      "manifest": "https://github.com/SYMPLYSCK/SurrounSyncGlider/releases/latest/download/version.json",
+      "homepage": "https://github.com/SYMPLYSCK/SurrounSyncGlider"
     }
   ]
 }
